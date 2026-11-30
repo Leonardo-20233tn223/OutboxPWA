@@ -16,6 +16,7 @@ https://leonardo-20233tn223.github.io/OutboxPWA/
 - Service Worker con precache del App Shell y soporte offline.
 - Sincronización con `sync-outbox`, `postMessage` y fallback al evento `online`.
 - Botón "Sincronizar ahora" y purga local.
+- Instalable: manifest con iconos 192/512, maskable y apple-touch-icon.
 - Interfaz responsive con tema naranja.
 
 ## Estructura
@@ -25,7 +26,8 @@ https://leonardo-20233tn223.github.io/OutboxPWA/
 - `db-helper.js`: capa promisificada de IndexedDB.
 - `app.js`: lógica de la cola, API, SyncManager y fallback.
 - `sw.js`: Service Worker, caché y sincronización.
-- `manifest.json`: metadatos PWA.
+- `manifest.json`: metadatos PWA e iconos.
+- `icons/`: iconos 192, 512, maskable y apple-touch-icon.
 - `.nojekyll`: compatibilidad con GitHub Pages.
 
 ## Desarrollo local
@@ -50,11 +52,11 @@ node -e "JSON.parse(require('fs').readFileSync('manifest.json','utf8'))"
 En DevTools:
 
 - `Application > Storage > IndexedDB > outbox-p5-db > outbox`.
-- `Application > Cache Storage > outbox-shell-v3`.
+- `Application > Cache Storage > outbox-shell-v4`.
 - `Application > Service Workers`: activo y controlando.
 
 ## Notas
 
 - JSONPlaceholder no persiste los POST; un 201 confirma el circuito, no el almacenamiento remoto.
-- El manifest es mínimo y no incluye iconos; el foco de la práctica es la cola offline y la sincronización.
+- El manifest incluye iconos `any`, `maskable` y `apple-touch-icon` para la instalación.
 - Todas las rutas locales son relativas (`./`) para funcionar en un subdirectorio de GitHub Pages.

@@ -7,14 +7,18 @@ importScripts("./db-helper.js");
 
 const API_URL = "https://jsonplaceholder.typicode.com/posts";
 const SYNC_TAG = "sync-outbox";
-const CACHE_NAME = "outbox-shell-v3";
+const CACHE_NAME = "outbox-shell-v4";
 const CACHE_PREFIX = "outbox-shell-";
 const APP_SHELL = [
   "./index.html",
   "./styles.css",
   "./app.js",
   "./db-helper.js",
-  "./manifest.json"
+  "./manifest.json",
+  "./icons/icon-192.png",
+  "./icons/icon-512.png",
+  "./icons/icon-512-maskable.png",
+  "./icons/apple-touch-icon-180.png"
 ];
 const APP_SHELL_URL = new URL("./index.html", self.location).href;
 
