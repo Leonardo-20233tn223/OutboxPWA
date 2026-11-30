@@ -1,0 +1,13 @@
+{
+  "id": "./",
+  "name": "Outbox PWA · Registro de incidencias",
+  "short_name": "Outbox",
+  "description": "Registro de incidencias offline-first con IndexedDB y cola local.",
+  "lang": "es",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fff7ed",
+  "theme_color": "#c2410c"
+}

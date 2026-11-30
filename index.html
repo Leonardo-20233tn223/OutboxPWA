@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Outbox PWA · Registro de incidencias</title>
+  <meta name="description" content="Registro de incidencias offline-first con IndexedDB y cola local.">
+  <meta name="theme-color" content="#c2410c">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">O</span>
+        <div>
+          <h1 class="app-title">Outbox</h1>
+          <p class="app-subtitle">Registro de incidencias offline-first</p>
+        </div>
+      </div>
+
+      <div class="status-bar" aria-label="Estado de la aplicación">
+        <span id="estado-red" class="pill pill-online" role="status" aria-live="polite">Online</span>
+        <span id="estado-sync" class="pill pill-sync" role="status" aria-live="polite">SyncManager: comprobando…</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <div class="layout">
+      <section class="card" aria-labelledby="titulo-formulario">
+        <div class="card-header">
+          <p class="eyebrow">Paso 1</p>
+          <h2 id="titulo-formulario" class="card-title">Nueva incidencia</h2>
+          <p class="card-copy">
+            Si hay conexión, se envía a la API. Si no, queda en la cola local
+            como <strong>pendiente</strong>.
+          </p>
+        </div>
+
+        <form id="formulario-incidencia" class="form">
+          <div class="field">
+            <label for="titulo">Título</label>
+            <input
+              id="titulo"
+              name="titulo"
+              type="text"
+              required
+              maxlength="80"
+              autocomplete="off"
+              placeholder="Ej. Luz fundida en el pasillo"
+            >
+          </div>
+
+          <div class="field">
+            <label for="descripcion">Descripción</label>
+            <textarea
+              id="descripcion"
+              name="descripcion"
+              rows="4"
+              required
+              maxlength="300"
+              placeholder="Describe la incidencia con el mayor detalle posible."
+            ></textarea>
+            <p class="field-help">Se enviará como título y cuerpo a JSONPlaceholder.</p>
+          </div>
+
+          <div class="form-actions">
+            <button id="btn-enviar" class="btn btn-primario" type="submit">Enviar registro</button>
+          </div>
+        </form>
+
+        <p id="estado-app" class="mensaje mensaje-info" role="status" aria-live="polite">
+          Comprobando la cola local…
+        </p>
+      </section>
+
+      <section class="card" aria-labelledby="titulo-cola">
+        <div class="queue-header">
+          <div>
+            <p class="eyebrow">Paso 2</p>
+            <h2 id="titulo-cola" class="card-title">Cola local</h2>
+            <p class="card-copy">Registros guardados en este navegador.</p>
+          </div>
+          <span id="contador-pendientes" class="contador" aria-live="polite">0 pendientes</span>
+        </div>
+
+        <p id="cola-vacia" class="estado-vacio">No hay registros pendientes.</p>
+        <ul id="lista-pendientes" class="lista-pendientes" aria-labelledby="titulo-cola"></ul>
+
+        <div class="queue-actions">
+          <button id="btn-sincronizar" class="btn btn-primario btn-pequeno" type="button" disabled>Sincronizar ahora</button>
+          <button id="btn-purga" class="btn btn-peligro btn-pequeno" type="button" disabled>Borrar cola</button>
+        </div>
+      </section>
+    </div>
+
+    <p class="phase-note">
+      Background Sync activo: la cola se envía en segundo plano al recuperar la
+      conexión. En navegadores sin soporte, se sincroniza desde la interfaz.
+    </p>
+  </main>
+
+  <footer class="app-footer">
+    <p>API simulada: JSONPlaceholder. Los pendientes se guardan solo en este navegador.</p>
+    <p>Outbox PWA · IndexedDB + patrón Outbox + Background Sync</p>
+  </footer>
+
+  <noscript>
+    <p class="noscript">Esta app necesita JavaScript para usar IndexedDB.</p>
+  </noscript>
+
+  <script src="./db-helper.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
