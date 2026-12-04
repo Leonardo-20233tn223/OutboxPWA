@@ -1,13 +1,13 @@
 /*
- * Service Worker de la PWA Outbox.
- * Precarga el App Shell, sirve la app offline y sincroniza la cola local.
+ * Service Worker de Outbox Store.
+ * Precarga el App Shell, sirve la app offline y sincroniza la cola CRUD.
  */
 
 importScripts("./db-helper.js");
 
-const API_URL = "https://jsonplaceholder.typicode.com/posts";
+const API_URL = "https://fakestoreapi.com/products";
 const SYNC_TAG = "sync-outbox";
-const CACHE_NAME = "outbox-shell-v4";
+const CACHE_NAME = "outbox-shell-v6";
 const CACHE_PREFIX = "outbox-shell-";
 const APP_SHELL = [
   "./index.html",
@@ -31,33 +31,108 @@ function respuestaSinConexion(mensaje) {
   });
 }
 
-function enviarRegistro(registro) {
-  return fetch(API_URL, {
-    method: "POST",
+function enviarOperacionApi(operacion) {
+  const opciones = {
+    method: "",
     headers: {
       "Content-Type": "application/json"
-    },
-    body: JSON.stringify(registro.payload || {})
-  })
-    .then(function (respuesta) {
-      if (!respuesta.ok) {
-        throw new Error(
-          "La API respondió con estado " + respuesta.status + "."
-        );
-      }
+    }
+  };
+  let url = API_URL;
 
-      return respuesta.json().catch(function () {
-        return null;
-      });
+  if (operacion.operacion === "crear") {
+    opciones.method = "POST";
+    opciones.body = JSON.stringify(operacion.payload || {});
+  } else if (operacion.operacion === "actualizar") {
+    if (!operacion.serverId) {
+      return Promise.reject(
+        new Error("La operación de actualizar no tiene serverId.")
+      );
+    }
+
+    opciones.method = "PUT";
+    url = API_URL + "/" + operacion.serverId;
+    opciones.body = JSON.stringify(operacion.payload || {});
+  } else if (operacion.operacion === "eliminar") {
+    if (!operacion.serverId) {
+      return Promise.reject(
+        new Error("La operación de eliminar no tiene serverId.")
+      );
+    }
+
+    opciones.method = "DELETE";
+    url = API_URL + "/" + operacion.serverId;
+  } else {
+    return Promise.reject(new Error("Operación desconocida."));
+  }
+
+  return fetch(url, opciones).then(function (respuesta) {
+    if (!respuesta.ok) {
+      throw new Error(
+        "La API respondió con estado " + respuesta.status + "."
+      );
+    }
+
+    if (operacion.operacion === "eliminar") {
+      return null;
+    }
+
+    return respuesta.json().catch(function () {
+      return null;
+    });
+  });
+}
+
+function aplicarResultadoOperacion(operacion, respuesta) {
+  const tareas = [];
+
+  if (operacion.operacion === "crear") {
+    const serverId = respuesta && respuesta.id;
+
+    if (!serverId) {
+      return Promise.reject(
+        new Error("La API no devolvió el ID del producto creado.")
+      );
+    }
+
+    tareas.push(
+      getProduct(operacion.localId).then(function (producto) {
+        if (producto) {
+          producto.serverId = Number(serverId);
+          producto.syncState = "sincronizado";
+          producto.updatedAt = new Date().toISOString();
+          return putProduct(producto);
+        }
+      })
+    );
+  } else if (operacion.operacion === "actualizar") {
+    tareas.push(
+      getProduct(operacion.localId).then(function (producto) {
+        if (producto) {
+          producto.syncState = "sincronizado";
+          producto.updatedAt = new Date().toISOString();
+          return putProduct(producto);
+        }
+      })
+    );
+  } else if (operacion.operacion === "eliminar") {
+    tareas.push(deleteProduct(operacion.localId));
+  }
+
+  tareas.push(actualizarEstadoRegistro(operacion.id, "sincronizado"));
+  return Promise.all(tareas);
+}
+
+function procesarOperacion(operacion) {
+  return enviarOperacionApi(operacion)
+    .then(function (respuesta) {
+      return aplicarResultadoOperacion(operacion, respuesta);
     })
     .then(function () {
-      return deleteRecord(registro.id);
+      return { id: operacion.id, ok: true };
     })
-    .then(function () {
-      return { id: registro.id, ok: true };
-    })
-    .catch(function () {
-      return { id: registro.id, ok: false };
+    .catch(function (error) {
+      return { id: operacion.id, ok: false, error: error.message };
     });
 }
 
@@ -88,7 +163,7 @@ function procesarCola() {
       return { ids: [], fallos: 0 };
     }
 
-    return Promise.all(pendientes.map(enviarRegistro)).then(function (resultados) {
+    return Promise.all(pendientes.map(procesarOperacion)).then(function (resultados) {
       const ids = resultados
         .filter(function (resultado) {
           return resultado.ok;
@@ -101,7 +176,7 @@ function procesarCola() {
       return notificarClientes(ids).then(function () {
         if (fallos > 0) {
           throw new Error(
-            "Quedaron " + fallos + " registro(s) pendiente(s) de sincronizar."
+            "Quedaron " + fallos + " operación(es) pendiente(s) de sincronizar."
           );
         }
 

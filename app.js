@@ -1,27 +1,36 @@
 /*
- * Outbox PWA: captura de envíos fallidos, cola local y sincronización.
- * Fase 2: patrón Outbox con IndexedDB.
- * Fase 3: Service Worker, Background Sync y fallback online.
+ * Outbox Store: CRUD local-first de productos/reportes con FakeStoreAPI.
+ * La cola vive en IndexedDB y se sincroniza con Background Sync o fallback.
  */
 
-const API_URL = "https://jsonplaceholder.typicode.com/posts";
-const USER_ID = 1;
+const API_URL = "https://fakestoreapi.com/products";
 const SYNC_TAG = "sync-outbox";
 
-const formulario = document.getElementById("formulario-incidencia");
+const formulario = document.getElementById("formulario-producto");
 const campoTitulo = document.getElementById("titulo");
+const campoPrecio = document.getElementById("precio");
+const campoCategoria = document.getElementById("categoria");
 const campoDescripcion = document.getElementById("descripcion");
+const campoImagen = document.getElementById("imagen");
+const tituloFormulario = document.getElementById("titulo-formulario");
+const btnGuardar = document.getElementById("btn-guardar");
+const btnCancelar = document.getElementById("btn-cancelar");
 const estadoRed = document.getElementById("estado-red");
 const estadoSync = document.getElementById("estado-sync");
 const estadoApp = document.getElementById("estado-app");
-const listaPendientes = document.getElementById("lista-pendientes");
-const colaVacia = document.getElementById("cola-vacia");
-const contadorPendientes = document.getElementById("contador-pendientes");
-const btnEnviar = document.getElementById("btn-enviar");
+const listaProductos = document.getElementById("lista-productos");
+const productosVacio = document.getElementById("productos-vacio");
+const contadorProductos = document.getElementById("contador-productos");
+const btnImportar = document.getElementById("btn-importar");
+const listaOutbox = document.getElementById("lista-outbox");
+const outboxVacio = document.getElementById("outbox-vacio");
+const contadorOutbox = document.getElementById("contador-outbox");
 const btnSincronizar = document.getElementById("btn-sincronizar");
-const btnPurga = document.getElementById("btn-purga");
+const btnPurgar = document.getElementById("btn-purgar");
 
-let enviando = false;
+let productoEnEdicion = null;
+let guardando = false;
+let importando = false;
 let sincronizandoPagina = false;
 let registroSW = null;
 let registroSWFallido = false;
@@ -34,6 +43,10 @@ function mostrarEstado(mensaje, tipo) {
 }
 
 function formatearFecha(valor) {
+  if (!valor) {
+    return "fecha no disponible";
+  }
+
   const fecha = new Date(valor);
 
   if (Number.isNaN(fecha.getTime())) {
@@ -41,6 +54,19 @@ function formatearFecha(valor) {
   }
 
   return fecha.toLocaleString("es-MX");
+}
+
+function formatearPrecio(valor) {
+  const numero = Number(valor);
+
+  if (Number.isNaN(numero)) {
+    return "$0.00";
+  }
+
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD"
+  }).format(numero);
 }
 
 function soportaSync() {
@@ -113,142 +139,508 @@ function actualizarSync() {
     "Background Sync disponible; listo para programar la cola"
   );
   estadoSync.title =
-    "Background Sync está disponible; se programará al encolar un registro.";
+    "Background Sync está disponible; se programará al encolar un reporte.";
 }
 
-function crearBotonEliminar(registro) {
-  const boton = document.createElement("button");
-  const datos = registro.payload || {};
-  const referencia = datos.title || "ID " + registro.id;
-
-  boton.type = "button";
-  boton.className = "btn btn-peligro btn-pequeno";
-  boton.textContent = "Eliminar";
-  boton.setAttribute("aria-label", "Eliminar el registro " + referencia);
-
-  boton.addEventListener("click", function () {
-    boton.disabled = true;
-    mostrarEstado("Eliminando el registro local…", "info");
-
-    deleteRecord(registro.id)
-      .then(function () {
-        mostrarEstado("Registro local eliminado.", "exito");
-        return cargarPendientes();
-      })
-      .catch(function (error) {
-        boton.disabled = false;
-        mostrarEstado(
-          "No se pudo eliminar el registro: " + error.message,
-          "error"
-        );
-      });
-  });
-
-  return boton;
+function crearIdLocal() {
+  return (
+    "local-" +
+    Date.now() +
+    "-" +
+    Math.random().toString(36).slice(2, 8)
+  );
 }
 
-function renderizarPendientes(registros) {
-  const pendientes = registros.filter(function (registro) {
-    return registro.estado === "pendiente";
+function normalizarProductoApi(producto) {
+  return {
+    id: "fs-" + producto.id,
+    serverId: Number(producto.id),
+    title: producto.title || "Sin título",
+    price: Number(producto.price) || 0,
+    description: producto.description || "",
+    category: producto.category || "general",
+    image: producto.image || "./icons/icon-192.png",
+    rating: producto.rating || null,
+    syncState: "sincronizado",
+    updatedAt: new Date().toISOString()
+  };
+}
+
+function datosDelFormulario() {
+  const precioTexto = campoPrecio.value.trim();
+
+  return {
+    title: campoTitulo.value.trim(),
+    price: precioTexto === "" ? 0 : Number(precioTexto),
+    description: campoDescripcion.value.trim(),
+    category: campoCategoria.value.trim() || "general",
+    image: campoImagen.value.trim() || "./icons/icon-192.png"
+  };
+}
+
+function payloadDeProducto(producto) {
+  return {
+    title: producto.title,
+    price: producto.price,
+    description: producto.description,
+    category: producto.category,
+    image: producto.image
+  };
+}
+
+function crearOperacion(operacion, localId, serverId, titulo, payload) {
+  return {
+    operacion: operacion,
+    localId: localId,
+    serverId: serverId,
+    titulo: titulo,
+    payload: payload,
+    estado: "pendiente",
+    creadoEn: new Date().toISOString(),
+    fechaSincronizacion: null
+  };
+}
+
+function crearTarjetaProducto(producto) {
+  const articulo = document.createElement("article");
+  const imagenWrap = document.createElement("div");
+  const imagen = document.createElement("img");
+  const info = document.createElement("div");
+  const top = document.createElement("div");
+  const titulo = document.createElement("h3");
+  const badge = document.createElement("span");
+  const categoria = document.createElement("p");
+  const precio = document.createElement("p");
+  const descripcion = document.createElement("p");
+  const acciones = document.createElement("div");
+  const btnEditar = document.createElement("button");
+  const btnEliminar = document.createElement("button");
+
+  articulo.className =
+    "producto " +
+    (producto.syncState === "pendiente"
+      ? "producto-pendiente"
+      : "producto-sincronizado");
+  imagenWrap.className = "producto-imagen-wrap";
+  imagen.className = "producto-imagen";
+  imagen.loading = "lazy";
+  imagen.alt = producto.title || "Producto";
+  imagen.src = producto.image || "./icons/icon-192.png";
+  imagen.addEventListener("error", function () {
+    imagen.onerror = null;
+    imagen.src = "./icons/icon-192.png";
   });
 
-  pendientes.sort(function (a, b) {
+  info.className = "producto-info";
+  top.className = "producto-top";
+  titulo.className = "producto-titulo";
+  titulo.textContent = producto.title || "Sin título";
+  badge.className =
+    "badge " +
+    (producto.syncState === "pendiente"
+      ? "badge-pendiente"
+      : "badge-sincronizado");
+  badge.textContent =
+    producto.syncState === "pendiente" ? "Pendiente" : "Sincronizado";
+  categoria.className = "producto-categoria";
+  categoria.textContent = producto.category || "general";
+  precio.className = "producto-precio";
+  precio.textContent = formatearPrecio(producto.price);
+  descripcion.className = "producto-descripcion";
+  descripcion.textContent = producto.description || "Sin descripción.";
+  acciones.className = "producto-acciones";
+  btnEditar.type = "button";
+  btnEditar.className = "btn btn-secundario btn-pequeno";
+  btnEditar.textContent = "Editar";
+  btnEditar.addEventListener("click", function () {
+    iniciarEdicion(producto);
+  });
+  btnEliminar.type = "button";
+  btnEliminar.className = "btn btn-peligro btn-pequeno";
+  btnEliminar.textContent = "Eliminar";
+  btnEliminar.addEventListener("click", function () {
+    confirmarEliminar(producto);
+  });
+
+  imagenWrap.appendChild(imagen);
+  top.append(titulo, badge);
+  acciones.append(btnEditar, btnEliminar);
+  info.append(top, categoria, precio, descripcion, acciones);
+  articulo.append(imagenWrap, info);
+  return articulo;
+}
+
+function renderizarProductos(productos) {
+  const ordenados = productos.slice().sort(function (a, b) {
+    if (a.syncState !== b.syncState) {
+      return a.syncState === "pendiente" ? -1 : 1;
+    }
+
+    return (a.title || "").localeCompare(b.title || "", "es");
+  });
+
+  listaProductos.textContent = "";
+  productosVacio.hidden = ordenados.length > 0;
+  contadorProductos.textContent =
+    ordenados.length === 1
+      ? "1 reporte"
+      : ordenados.length + " reportes";
+
+  ordenados.forEach(function (producto) {
+    listaProductos.appendChild(crearTarjetaProducto(producto));
+  });
+}
+
+function crearItemOperacion(operacion) {
+  const item = document.createElement("li");
+  const top = document.createElement("div");
+  const titulo = document.createElement("p");
+  const badge = document.createElement("span");
+  const meta = document.createElement("p");
+  const etiquetas = {
+    crear: "Crear",
+    actualizar: "Actualizar",
+    eliminar: "Eliminar"
+  };
+
+  item.className =
+    "operacion " +
+    (operacion.estado === "sincronizado" ? "operacion-sincronizada" : "");
+  top.className = "operacion-top";
+  titulo.className = "operacion-titulo";
+  titulo.textContent =
+    (etiquetas[operacion.operacion] || "Operación") +
+    " · " +
+    (operacion.titulo || "Reporte");
+  badge.className =
+    "badge " +
+    (operacion.estado === "sincronizado"
+      ? "badge-sincronizado"
+      : "badge-pendiente");
+  badge.textContent =
+    operacion.estado === "sincronizado" ? "Sincronizado" : "Pendiente";
+  meta.className = "operacion-meta";
+  meta.textContent =
+    operacion.estado === "sincronizado" && operacion.fechaSincronizacion
+      ? "Sincronizado el " + formatearFecha(operacion.fechaSincronizacion)
+      : "Creado el " + formatearFecha(operacion.creadoEn);
+
+  top.append(titulo, badge);
+  item.append(top, meta);
+  return item;
+}
+
+function renderizarOutbox(operaciones) {
+  const ordenadas = operaciones.slice().sort(function (a, b) {
+    if (a.estado !== b.estado) {
+      return a.estado === "pendiente" ? -1 : 1;
+    }
+
     return b.id - a.id;
   });
+  const pendientes = ordenadas.filter(function (operacion) {
+    return operacion.estado === "pendiente";
+  }).length;
+  const sincronizadas = ordenadas.length - pendientes;
 
-  listaPendientes.textContent = "";
-  colaVacia.hidden = pendientes.length > 0;
-  btnSincronizar.disabled = pendientes.length === 0;
-  btnPurga.disabled = pendientes.length === 0;
-  contadorPendientes.textContent =
-    pendientes.length === 1
-      ? "1 pendiente"
-      : pendientes.length + " pendientes";
+  listaOutbox.textContent = "";
+  outboxVacio.hidden = ordenadas.length > 0;
+  btnSincronizar.disabled = pendientes === 0 || sincronizandoPagina;
+  btnPurgar.disabled = sincronizadas === 0;
+  contadorOutbox.textContent =
+    pendientes +
+    " pendiente(s) · " +
+    sincronizadas +
+    " sincronizada(s)";
 
-  pendientes.forEach(function (registro) {
-    const datos = registro.payload || {};
-    const item = document.createElement("li");
-    const encabezado = document.createElement("div");
-    const titulo = document.createElement("h3");
-    const badge = document.createElement("span");
-    const descripcion = document.createElement("p");
-    const meta = document.createElement("p");
-    const acciones = document.createElement("div");
-
-    item.className = "pendiente";
-    encabezado.className = "pendiente-top";
-    titulo.className = "pendiente-titulo";
-    badge.className = "badge";
-    descripcion.className = "pendiente-descripcion";
-    meta.className = "pendiente-meta";
-    acciones.className = "pendiente-acciones";
-
-    titulo.textContent = datos.title || "Sin título";
-    badge.textContent = "Pendiente";
-    descripcion.textContent = datos.body || "Sin descripción.";
-    meta.textContent =
-      "Guardado el " +
-      formatearFecha(registro.creadoEn) +
-      " · ID local " +
-      registro.id;
-
-    encabezado.append(titulo, badge);
-    acciones.appendChild(crearBotonEliminar(registro));
-    item.append(encabezado, descripcion, meta, acciones);
-    listaPendientes.appendChild(item);
+  ordenadas.forEach(function (operacion) {
+    listaOutbox.appendChild(crearItemOperacion(operacion));
   });
-
-  return pendientes.length;
 }
 
-function cargarPendientes() {
-  return getAllRecords()
-    .then(function (registros) {
-      return renderizarPendientes(registros);
+function cargarDatosIniciales() {
+  return Promise.all([getAllProducts(), getAllRecords()])
+    .then(function (resultados) {
+      renderizarProductos(resultados[0]);
+      renderizarOutbox(resultados[1]);
+      return resultados;
     })
     .catch(function (error) {
       mostrarEstado(
-        "No se pudo leer la cola local: " + error.message,
+        "No se pudo leer IndexedDB: " + error.message,
         "error"
       );
-      listaPendientes.textContent = "";
-      colaVacia.hidden = false;
-      contadorPendientes.textContent = "Error de lectura";
-      btnSincronizar.disabled = true;
-      btnPurga.disabled = true;
-      return 0;
+      renderizarProductos([]);
+      renderizarOutbox([]);
+      return [[], []];
     });
 }
 
-function solicitarPersistencia() {
-  if (navigator.storage && navigator.storage.persist) {
-    navigator.storage.persist().catch(function () {});
+function importarCatalogo() {
+  if (importando) {
+    return Promise.resolve();
   }
+
+  importando = true;
+  btnImportar.disabled = true;
+  mostrarEstado("Importando catálogo desde FakeStoreAPI…", "info");
+
+  return getAllProducts()
+    .then(function (productosLocales) {
+      const existentes = productosLocales.map(function (producto) {
+        return producto.serverId;
+      });
+
+      return fetch(API_URL)
+        .then(function (respuesta) {
+          if (!respuesta.ok) {
+            throw new Error(
+              "La API respondió con estado " + respuesta.status + "."
+            );
+          }
+
+          return respuesta.json();
+        })
+        .then(function (productosApi) {
+          const nuevos = productosApi
+            .filter(function (producto) {
+              return producto && producto.id && existentes.indexOf(Number(producto.id)) === -1;
+            })
+            .map(normalizarProductoApi);
+
+          return Promise.all(nuevos.map(putProduct)).then(function () {
+            return nuevos.length;
+          });
+        });
+    })
+    .then(function (cantidad) {
+      return cargarDatosIniciales().then(function () {
+        mostrarEstado(
+          "Catálogo importado: " + cantidad + " producto(s) nuevo(s).",
+          "exito"
+        );
+      });
+    })
+    .catch(function (error) {
+      mostrarEstado("No se pudo importar el catálogo: " + error.message, "error");
+    })
+    .then(function () {
+      importando = false;
+      btnImportar.disabled = false;
+    });
 }
 
-function guardarPendiente(payload) {
-  return addRecord({
-    payload: payload,
-    estado: "pendiente",
-    creadoEn: new Date().toISOString()
-  }).then(function (id) {
-    solicitarPersistencia();
-    return id;
+function iniciarEdicion(producto) {
+  productoEnEdicion = producto.id;
+  campoTitulo.value = producto.title || "";
+  campoPrecio.value = producto.price;
+  campoCategoria.value = producto.category || "";
+  campoDescripcion.value = producto.description || "";
+  campoImagen.value =
+    producto.image === "./icons/icon-192.png" ? "" : producto.image || "";
+  tituloFormulario.textContent = "Editar reporte de producto";
+  btnGuardar.textContent = "Guardar cambios";
+  btnCancelar.hidden = false;
+  formulario.scrollIntoView({ behavior: "smooth", block: "start" });
+  campoTitulo.focus();
+}
+
+function resetFormulario() {
+  formulario.reset();
+  productoEnEdicion = null;
+  tituloFormulario.textContent = "Nuevo reporte de producto";
+  btnGuardar.textContent = "Guardar reporte";
+  btnCancelar.hidden = true;
+}
+
+function crearReporte(datos) {
+  const localId = crearIdLocal();
+  const producto = {
+    id: localId,
+    serverId: null,
+    title: datos.title,
+    price: datos.price,
+    description: datos.description,
+    category: datos.category,
+    image: datos.image,
+    rating: null,
+    syncState: "pendiente",
+    updatedAt: new Date().toISOString()
+  };
+  const operacion = crearOperacion(
+    "crear",
+    localId,
+    null,
+    datos.title,
+    payloadDeProducto(producto)
+  );
+
+  return putProduct(producto).then(function () {
+    return addRecord(operacion);
   });
 }
 
-function enviarPayload(payload) {
-  return fetch(API_URL, {
-    method: "POST",
+function actualizarReporte(localId, datos) {
+  return getProduct(localId).then(function (producto) {
+    if (!producto) {
+      throw new Error("El reporte ya no existe.");
+    }
+
+    const actualizado = Object.assign({}, producto, datos, {
+      image: datos.image || "./icons/icon-192.png",
+      syncState: "pendiente",
+      updatedAt: new Date().toISOString()
+    });
+
+    return putProduct(actualizado).then(function () {
+      return getAllRecords().then(function (operaciones) {
+        const pendientes = operaciones.filter(function (operacion) {
+          return (
+            operacion.localId === localId &&
+            operacion.estado === "pendiente"
+          );
+        });
+        const crear = pendientes.filter(function (operacion) {
+          return operacion.operacion === "crear";
+        })[0];
+        const actualizar = pendientes.filter(function (operacion) {
+          return operacion.operacion === "actualizar";
+        })[0];
+
+        if (crear) {
+          crear.titulo = datos.title;
+          crear.payload = payloadDeProducto(actualizado);
+          return putRecord(crear);
+        }
+
+        if (actualizar) {
+          actualizar.titulo = datos.title;
+          actualizar.payload = payloadDeProducto(actualizado);
+          return putRecord(actualizar);
+        }
+
+        return addRecord(
+          crearOperacion(
+            "actualizar",
+            localId,
+            actualizado.serverId,
+            datos.title,
+            payloadDeProducto(actualizado)
+          )
+        );
+      });
+    });
+  });
+}
+
+function eliminarReporte(localId) {
+  return Promise.all([getProduct(localId), getAllRecords()]).then(function (resultados) {
+    const producto = resultados[0];
+    const operaciones = resultados[1];
+    const pendientes = operaciones.filter(function (operacion) {
+      return (
+        operacion.localId === localId &&
+        operacion.estado === "pendiente"
+      );
+    });
+    const tieneCrearPendiente = pendientes.some(function (operacion) {
+      return operacion.operacion === "crear";
+    });
+    const tareas = pendientes.map(function (operacion) {
+      return deleteRecord(operacion.id);
+    });
+
+    tareas.push(deleteProduct(localId));
+
+    if (!tieneCrearPendiente && producto && producto.serverId) {
+      tareas.push(
+        addRecord(
+          crearOperacion(
+            "eliminar",
+            localId,
+            producto.serverId,
+            producto.title,
+            null
+          )
+        )
+      );
+    }
+
+    return Promise.all(tareas);
+  });
+}
+
+function confirmarEliminar(producto) {
+  if (
+    !window.confirm(
+      "¿Eliminar el reporte \"" +
+        (producto.title || "sin título") +
+        "\"? Se encolará un borrado local si ya estaba sincronizado."
+    )
+  ) {
+    return;
+  }
+
+  eliminarReporte(producto.id)
+    .then(function () {
+      if (productoEnEdicion === producto.id) {
+        resetFormulario();
+      }
+      return cargarDatosIniciales();
+    })
+    .then(function () {
+      mostrarEstado("Reporte eliminado localmente.", "exito");
+      programarSincronizacion();
+    })
+    .catch(function (error) {
+      mostrarEstado("No se pudo eliminar el reporte: " + error.message, "error");
+    });
+}
+
+function enviarOperacionApi(operacion) {
+  const opciones = {
+    method: "",
     headers: {
       "Content-Type": "application/json"
-    },
-    body: JSON.stringify(payload)
-  }).then(function (respuesta) {
+    }
+  };
+  let url = API_URL;
+
+  if (operacion.operacion === "crear") {
+    opciones.method = "POST";
+    opciones.body = JSON.stringify(operacion.payload || {});
+  } else if (operacion.operacion === "actualizar") {
+    if (!operacion.serverId) {
+      return Promise.reject(
+        new Error("La operación de actualizar no tiene serverId.")
+      );
+    }
+
+    opciones.method = "PUT";
+    url = API_URL + "/" + operacion.serverId;
+    opciones.body = JSON.stringify(operacion.payload || {});
+  } else if (operacion.operacion === "eliminar") {
+    if (!operacion.serverId) {
+      return Promise.reject(
+        new Error("La operación de eliminar no tiene serverId.")
+      );
+    }
+
+    opciones.method = "DELETE";
+    url = API_URL + "/" + operacion.serverId;
+  } else {
+    return Promise.reject(new Error("Operación desconocida."));
+  }
+
+  return fetch(url, opciones).then(function (respuesta) {
     if (!respuesta.ok) {
       throw new Error(
         "La API respondió con estado " + respuesta.status + "."
       );
+    }
+
+    if (operacion.operacion === "eliminar") {
+      return null;
     }
 
     return respuesta.json().catch(function () {
@@ -257,31 +649,71 @@ function enviarPayload(payload) {
   });
 }
 
-function enviarRegistroDesdePagina(registro) {
-  return enviarPayload(registro.payload || {})
-    .then(function () {
-      return deleteRecord(registro.id);
+function aplicarResultadoOperacion(operacion, respuesta) {
+  const tareas = [];
+
+  if (operacion.operacion === "crear") {
+    const serverId = respuesta && respuesta.id;
+
+    if (!serverId) {
+      return Promise.reject(
+        new Error("La API no devolvió el ID del producto creado.")
+      );
+    }
+
+    tareas.push(
+      getProduct(operacion.localId).then(function (producto) {
+        if (producto) {
+          producto.serverId = Number(serverId);
+          producto.syncState = "sincronizado";
+          producto.updatedAt = new Date().toISOString();
+          return putProduct(producto);
+        }
+      })
+    );
+  } else if (operacion.operacion === "actualizar") {
+    tareas.push(
+      getProduct(operacion.localId).then(function (producto) {
+        if (producto) {
+          producto.syncState = "sincronizado";
+          producto.updatedAt = new Date().toISOString();
+          return putProduct(producto);
+        }
+      })
+    );
+  } else if (operacion.operacion === "eliminar") {
+    tareas.push(deleteProduct(operacion.localId));
+  }
+
+  tareas.push(actualizarEstadoRegistro(operacion.id, "sincronizado"));
+  return Promise.all(tareas);
+}
+
+function procesarOperacionDesdePagina(operacion) {
+  return enviarOperacionApi(operacion)
+    .then(function (respuesta) {
+      return aplicarResultadoOperacion(operacion, respuesta);
     })
     .then(function () {
-      return { id: registro.id, ok: true };
+      return { id: operacion.id, ok: true };
     })
-    .catch(function () {
-      return { id: registro.id, ok: false };
+    .catch(function (error) {
+      return { id: operacion.id, ok: false, error: error.message };
     });
 }
 
-function sincronizarDesdePagina() {
+function sincronizarPendientes() {
   if (sincronizandoPagina) {
-    return Promise.resolve({ enviados: 0, fallos: 0 });
+    return Promise.resolve([]);
   }
 
   if (!navigator.onLine) {
-    mostrarEstado("Sin conexión: la cola sigue pendiente.", "aviso");
-    return Promise.resolve({ enviados: 0, fallos: 0 });
+    mostrarEstado("Sin conexión: los reportes siguen pendientes.", "aviso");
+    return Promise.resolve([]);
   }
 
   sincronizandoPagina = true;
-  mostrarEstado("Sincronizando la cola desde la interfaz…", "info");
+  mostrarEstado("Sincronizando reportes pendientes…", "info");
 
   return getAllRecords()
     .then(function (registros) {
@@ -290,49 +722,57 @@ function sincronizarDesdePagina() {
       });
 
       if (pendientes.length === 0) {
-        mostrarEstado("No hay registros pendientes por sincronizar.", "info");
-        return { enviados: 0, fallos: 0 };
+        mostrarEstado("No hay reportes pendientes por sincronizar.", "info");
+        return [];
       }
 
-      return Promise.all(pendientes.map(enviarRegistroDesdePagina)).then(
-        function (resultados) {
-          const enviados = resultados.filter(function (resultado) {
-            return resultado.ok;
-          }).length;
-          const fallos = resultados.length - enviados;
+      return Promise.all(pendientes.map(procesarOperacionDesdePagina));
+    })
+    .then(function (resultados) {
+      const envios = resultados || [];
 
-          return cargarPendientes().then(function () {
-            if (fallos > 0) {
-              mostrarEstado(
-                "Sincronizados " +
-                  enviados +
-                  " registro(s); quedan " +
-                  fallos +
-                  " pendiente(s).",
-                "aviso"
-              );
-            } else {
-              mostrarEstado(
-                "Se sincronizaron " + enviados + " registro(s).",
-                "exito"
-              );
-            }
+      return cargarDatosIniciales().then(function () {
+        const exitos = envios.filter(function (resultado) {
+          return resultado.ok;
+        }).length;
+        const fallos = envios.length - exitos;
 
-            return { enviados: enviados, fallos: fallos };
-          });
+        if (fallos > 0) {
+          mostrarEstado(
+            "Sincronizados " +
+              exitos +
+              " reporte(s); quedan " +
+              fallos +
+              " pendiente(s).",
+            "aviso"
+          );
+        } else if (exitos > 0) {
+          mostrarEstado(
+            "Se sincronizaron " + exitos + " reporte(s).",
+            "exito"
+          );
         }
-      );
+
+        return envios;
+      });
     })
     .catch(function (error) {
       mostrarEstado(
         "No se pudo sincronizar la cola: " + error.message,
         "error"
       );
-      return { enviados: 0, fallos: 0 };
+      return [];
     })
-    .then(function (resultado) {
+    .then(function (resultados) {
       sincronizandoPagina = false;
-      return resultado;
+      return getAllRecords()
+        .then(function (registros) {
+          renderizarOutbox(registros);
+          return resultados;
+        })
+        .catch(function () {
+          return resultados;
+        });
     });
 }
 
@@ -358,7 +798,7 @@ function solicitarSincronizacion() {
     actualizarSync();
 
     if (navigator.onLine) {
-      return sincronizarDesdePagina().then(function () {
+      return sincronizarPendientes().then(function () {
         return false;
       });
     }
@@ -385,14 +825,14 @@ function solicitarSincronizacion() {
         "aviso"
       );
 
-      if (solicitarSyncAlServiceWorker()) {
-        return false;
-      }
-
       if (navigator.onLine) {
-        return sincronizarDesdePagina().then(function () {
+        return sincronizarPendientes().then(function () {
           return false;
         });
+      }
+
+      if (solicitarSyncAlServiceWorker()) {
+        return false;
       }
 
       return false;
@@ -400,6 +840,10 @@ function solicitarSincronizacion() {
 }
 
 function programarSincronizacion() {
+  if (!navigator.onLine) {
+    return;
+  }
+
   if (soportaSync() && !registroSWFallido) {
     if (registroSW) {
       solicitarSincronizacion();
@@ -407,44 +851,41 @@ function programarSincronizacion() {
     return;
   }
 
-  if (navigator.onLine) {
-    sincronizarDesdePagina();
-  }
+  sincronizarPendientes();
 }
 
-function procesarEnvio(payload) {
-  if (!navigator.onLine) {
-    return guardarPendiente(payload).then(function () {
-      formulario.reset();
-      mostrarEstado(
-        "Sin conexión: el registro quedó en la cola local como pendiente.",
-        "aviso"
-      );
-      programarSincronizacion();
-    });
+function purgarEnviados() {
+  if (
+    !window.confirm(
+      "¿Purgar las operaciones sincronizadas? Los reportes del catálogo se conservan."
+    )
+  ) {
+    return;
   }
 
-  mostrarEstado("Enviando el registro a la API…", "info");
+  btnPurgar.disabled = true;
+  mostrarEstado("Purgando operaciones enviadas…", "info");
 
-  return enviarPayload(payload)
-    .then(function (respuestaApi) {
-      const idApi =
-        respuestaApi && respuestaApi.id ? " (ID " + respuestaApi.id + ")" : "";
+  getAllRecords()
+    .then(function (operaciones) {
+      const sincronizadas = operaciones.filter(function (operacion) {
+        return operacion.estado === "sincronizado";
+      });
 
-      formulario.reset();
-      mostrarEstado("Registro enviado a la API" + idApi + ".", "exito");
+      return Promise.all(
+        sincronizadas.map(function (operacion) {
+          return deleteRecord(operacion.id);
+        })
+      );
+    })
+    .then(function () {
+      return cargarDatosIniciales();
+    })
+    .then(function () {
+      mostrarEstado("Operaciones enviadas purgadas.", "exito");
     })
     .catch(function (error) {
-      return guardarPendiente(payload).then(function () {
-        formulario.reset();
-        mostrarEstado(
-          "No se pudo enviar (" +
-            error.message +
-            "). Guardado como pendiente.",
-          "aviso"
-        );
-        programarSincronizacion();
-      });
+      mostrarEstado("No se pudo purgar la cola: " + error.message, "error");
     });
 }
 
@@ -481,7 +922,7 @@ function registrarServiceWorker() {
       );
 
       if (navigator.onLine) {
-        return sincronizarDesdePagina().then(function () {
+        return sincronizarPendientes().then(function () {
           return null;
         });
       }
@@ -493,102 +934,67 @@ function registrarServiceWorker() {
 formulario.addEventListener("submit", function (event) {
   event.preventDefault();
 
-  if (enviando) {
+  if (guardando) {
     return;
   }
 
-  const titulo = campoTitulo.value.trim();
-  const descripcion = campoDescripcion.value.trim();
+  const datos = datosDelFormulario();
 
-  if (!titulo || !descripcion) {
+  if (
+    !datos.title ||
+    !datos.description ||
+    Number.isNaN(datos.price) ||
+    datos.price < 0
+  ) {
     mostrarEstado(
-      "Completa el título y la descripción antes de enviar.",
+      "Completa al menos el título y la descripción.",
       "error"
     );
-
-    if (!titulo) {
-      campoTitulo.focus();
-    } else {
-      campoDescripcion.focus();
-    }
-
     return;
   }
 
-  const payload = {
-    title: titulo,
-    body: descripcion,
-    userId: USER_ID
-  };
+  guardando = true;
+  btnGuardar.disabled = true;
+  mostrarEstado("Guardando el reporte en IndexedDB…", "info");
 
-  enviando = true;
-  btnEnviar.disabled = true;
-  btnEnviar.textContent = "Procesando…";
+  const tarea = productoEnEdicion
+    ? actualizarReporte(productoEnEdicion, datos)
+    : crearReporte(datos);
 
-  procesarEnvio(payload)
+  tarea
     .then(function () {
-      return cargarPendientes();
+      resetFormulario();
+      return cargarDatosIniciales();
+    })
+    .then(function () {
+      mostrarEstado("Reporte guardado localmente.", "exito");
+      programarSincronizacion();
     })
     .catch(function (error) {
-      mostrarEstado(
-        "No se pudo guardar el registro: " + error.message,
-        "error"
-      );
+      mostrarEstado("No se pudo guardar el reporte: " + error.message, "error");
     })
     .then(function () {
-      enviando = false;
-      btnEnviar.disabled = false;
-      btnEnviar.textContent = "Enviar registro";
+      guardando = false;
+      btnGuardar.disabled = false;
       campoTitulo.focus();
     });
+});
+
+btnCancelar.addEventListener("click", function () {
+  resetFormulario();
+  mostrarEstado("Edición cancelada.", "info");
+});
+
+btnImportar.addEventListener("click", function () {
+  importarCatalogo();
 });
 
 btnSincronizar.addEventListener("click", function () {
-  if (!navigator.onLine) {
-    mostrarEstado("Sin conexión: la cola sigue pendiente.", "aviso");
-    return;
-  }
-
-  btnSincronizar.disabled = true;
-  mostrarEstado("Solicitando la sincronización de la cola…", "info");
-
-  let tarea;
-
-  if (soportaSync() && registroSW && !registroSWFallido) {
-    tarea = solicitarSincronizacion();
-  } else {
-    tarea = sincronizarDesdePagina();
-  }
-
-  function finalizar() {
-    btnSincronizar.disabled = listaPendientes.children.length === 0;
-  }
-
-  tarea.then(finalizar, finalizar);
+  sincronizarPendientes();
 });
 
-btnPurga.addEventListener("click", function () {
-  if (
-    !window.confirm(
-      "¿Borrar todos los registros de la cola local? Esta acción no se puede deshacer."
-    )
-  ) {
-    return;
-  }
-
-  btnPurga.disabled = true;
-  btnSincronizar.disabled = true;
-  mostrarEstado("Borrando la cola local…", "info");
-
-  clearStore()
-    .then(function () {
-      mostrarEstado("Cola local vacía.", "exito");
-      return cargarPendientes();
-    })
-    .catch(function (error) {
-      btnPurga.disabled = false;
-      mostrarEstado("No se pudo borrar la cola: " + error.message, "error");
-    });
+btnPurgar.addEventListener("click", function () {
+  purgarEnviados();
 });
 
 if ("serviceWorker" in navigator) {
@@ -600,7 +1006,7 @@ if ("serviceWorker" in navigator) {
         datos.mensaje || "No se pudo sincronizar la cola.",
         "aviso"
       );
-      cargarPendientes();
+      cargarDatosIniciales();
       return;
     }
 
@@ -614,11 +1020,11 @@ if ("serviceWorker" in navigator) {
       ids.length > 0
         ? "Sincronización en segundo plano: " +
             ids.length +
-            " registro(s) enviado(s)."
+            " reporte(s) enviado(s)."
         : "Sincronización en segundo plano completada.",
       "exito"
     );
-    cargarPendientes();
+    cargarDatosIniciales();
   });
 
   window.addEventListener("load", function () {
@@ -633,7 +1039,7 @@ if ("serviceWorker" in navigator) {
             return registro.estado === "pendiente";
           });
 
-          if (hayPendientes) {
+          if (hayPendientes && navigator.onLine) {
             return solicitarSincronizacion();
           }
         });
@@ -666,13 +1072,13 @@ window.addEventListener("online", function () {
     return;
   }
 
-  sincronizarDesdePagina();
+  sincronizarPendientes();
 });
 
 window.addEventListener("offline", function () {
   actualizarRed();
   mostrarEstado(
-    "Sin conexión: los envíos se guardarán en la cola local como pendientes.",
+    "Sin conexión: los reportes se guardarán en la cola como pendientes.",
     "aviso"
   );
 });
@@ -680,12 +1086,29 @@ window.addEventListener("offline", function () {
 actualizarRed();
 actualizarSync();
 mostrarEstado(
-  "Listo. Si no hay red o la API falla, el registro se guarda en la cola local.",
+  "Listo. Crea un reporte o importa el catálogo de FakeStoreAPI.",
   "info"
 );
 
-cargarPendientes().then(function (total) {
-  if (total > 0 && !soportaSync() && navigator.onLine) {
-    sincronizarDesdePagina();
+cargarDatosIniciales().then(function (resultados) {
+  const productos = resultados[0] || [];
+  const operaciones = resultados[1] || [];
+  const pendientes = operaciones.filter(function (operacion) {
+    return operacion.estado === "pendiente";
+  });
+
+  if (pendientes.length > 0) {
+    mostrarEstado(
+      "Hay " +
+        pendientes.length +
+        " reporte(s) pendiente(s) en la cola local.",
+      "aviso"
+    );
+  } else if (productos.length > 0) {
+    mostrarEstado("Catálogo local cargado desde IndexedDB.", "info");
+  }
+
+  if (pendientes.length > 0 && !soportaSync() && navigator.onLine) {
+    sincronizarPendientes();
   }
 });

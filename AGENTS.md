@@ -2,59 +2,75 @@
 
 ## Contexto y alcance
 
-- PWA estática **Offline-First** con IndexedDB, patrón Outbox y Background Sync. No hay `package.json`, build, pruebas automatizadas, lint ni CI: los archivos se sirven tal cual. No agregues herramientas ni dependencias.
-- La app vive en la raíz del repo, no en una subcarpeta: `index.html`, `styles.css`, `app.js`, `db-helper.js`, `sw.js`, `manifest.json` e `icons/`. Interfaz, textos e identificadores en español (`lang="es"`), mobile-first y sin frameworks CSS.
-- El foco es el flujo outbox/sync, no un CRUD de dominio completo. La API simulada es JSONPlaceholder.
-- Entrega por fases: 5.1 = `db-helper.js` + base de `index.html`; 5.2 = `styles.css`, `manifest.json` y primera `app.js`; 5.3 = `sw.js` + `app.js` final. Si piden una fase, no adelantes archivos de las siguientes; si piden las tres, sepáralas en bloques.
-- Estado actual: Fase 3 completa, instalable y desplegada en GitHub Pages: `https://leonardo-20233tn223.github.io/OutboxPWA/`. `sw.js` precachea el App Shell y los iconos, procesa `sync-outbox` y notifica por `postMessage`; `app.js` registra el SW y cubre SyncManager, postMessage, fallback y sincronización manual.
-- Guías del curso (contrato original): [5.1](https://josenarvaez.notion.site/Tema-5-1-Persistencia-Estructurada-con-IndexedDB-y-Promisificaci-n-en-Vanilla-JS-41661020854e803a9ba4d3334f334b23), [5.2](https://josenarvaez.notion.site/Tema-5-2-Patr-n-Outbox-CRUD-Offline-con-IndexedDB-y-Despliegue-en-GitHub-Pages-41661020854e80fca65fdce57b792fc2), [5.3](https://josenarvaez.notion.site/Tema-5-3-Background-Sync-API-Comunicaci-n-postMessage-y-Degradaci-n-Elegante-41661020854e8006a6b1ff59ae1aac3a).
-- Repo git en `main` con remoto `https://github.com/Leonardo-20233tn223/OutboxPWA`; Pages activo. No hagas commit/push ni publiques salvo petición.
+- PWA **local-first** para CRUD de productos/reportes con IndexedDB, patrón Outbox, Service Worker y Background Sync. No hay `package.json`, build, pruebas automatizadas, lint ni CI: los archivos se sirven tal cual. No agregues herramientas ni dependencias.
+- La app vive en la raíz: `index.html`, `styles.css`, `app.js`, `db-helper.js`, `sw.js`, `manifest.json` e `icons/`. Interfaz, textos e identificadores en español (`lang="es"`), mobile-first y sin frameworks CSS.
+- API real: `https://fakestoreapi.com/products`. **FakeStoreAPI no persiste `POST`/`PUT`/`DELETE`**; IndexedDB es la fuente de verdad del CRUD. Las llamadas HTTP sí son reales.
+- Repo git en `main` con remoto `https://github.com/Leonardo-20233tn223/OutboxPWA`; Pages activo en `https://leonardo-20233tn223.github.io/OutboxPWA/`. No hagas commit/push ni publiques salvo petición.
+- `README.md` documenta demo, modelo, verificación y las cuatro pruebas de defensa. `.nojekyll` ya está en la raíz.
 
 ## Reglas duras
 
-- CERO las dos palabras clave de asincronía moderna: la que marca una función como asíncrona y la que espera una promesa. También en comentarios y HTML. Este archivo no las deletrea a propósito para que un grep de todo el repo dé 0. Usa solo `new Promise`, `.then`, `.catch` y `Promise.all`; en `<script>` usa `defer`, no el atributo de carga sin bloqueo.
+- CERO las dos palabras clave de asincronía moderna: la que marca una función como asíncrona y la que espera una promesa. También en comentarios y HTML. Este archivo no las deletrea a propósito para que un grep del repo dé 0. Usa solo `new Promise`, `.then()`, `.catch()` y `Promise.all()`; en `<script>` usa `defer`, no el atributo de carga sin bloqueo.
 - 100% vanilla: prohibidas librerías, frameworks, CDNs, fuentes externas, `idb`, Dexie, PouchDB y Workbox.
-- Rutas locales siempre `./...`; ninguna puede empezar por `/`. Las únicas URLs absolutas permitidas son externas (la API). Aplica a HTML, CSS, manifest, JS y precache del SW.
-- La cola vive en IndexedDB, no en `localStorage` ni en memoria. Código completo: sin `TODO`, marcadores ni funciones vacías.
+- Rutas locales siempre `./...`; ninguna puede empezar por `/`. Las únicas URLs absolutas permitidas son externas (FakeStoreAPI e imágenes). Aplica a HTML, CSS, manifest, JS y precache del SW.
+- La cola vive en IndexedDB, no en `localStorage` ni en memoria. Código completo: sin marcadores de pendientes ni funciones vacías.
 
-## Contratos que no deben divergir
+## Base de datos y contratos
 
-- `db-helper.js` se carga como script clásico en `index.html` y con `importScripts('./db-helper.js')` en el SW. Sin `import`/`export`, sin `window`, `document` ni DOM; declara las funciones en el ámbito global (o cuélgalas de `self`). El SW no tiene `window` ni `localStorage`.
-- BD `outbox-p5-db` (`DB_VERSION = 1`); store `outbox` con `{ keyPath: 'id', autoIncrement: true }`, creado en `onupgradeneeded` solo si no existe (`db.objectStoreNames.contains('outbox')`). Si cambias el esquema, sube la versión: si no, `onupgradeneeded` no corre y DevTools conserva el esquema viejo. En GitHub Pages compartes origen con otras prácticas: usa un nombre de BD y un prefijo de caché propios.
-- `db-helper.js` expone solo promesas: `openDB()`, `addRecord(data)`, `getAllRecords()`, `deleteRecord(id)`, `clearStore()`. `getAllRecords()` devuelve todo; filtra `estado === 'pendiente'` en `app.js`/`sw.js`. Resuelve escrituras en `transaction.oncomplete`, no en `request.onsuccess`; rechaza en `onerror`/`onabort`.
-- Registro de outbox: `{ id, payload, estado: 'pendiente', creadoEn }`; solo datos serializables (nada de `FormData`, `Blob` ni funciones). Usa exactamente `'pendiente'`, sin variantes. El POST envía `payload`, no el registro completo. `addRecord` resuelve el id generado.
-- API: `POST https://jsonplaceholder.typicode.com/posts` con `Content-Type: application/json` y `JSON.stringify(payload)`. La URL y el formato deben ser idénticos en `app.js` y `sw.js`. JSONPlaceholder no persiste los POST: un 201 confirma el circuito, no que el dato quede en el servidor. No uses `mode: 'no-cors'` (respuesta opaca; no puedes leer `ok`).
-- Protocolo bidireccional: app → SW `postMessage({ tipo: 'outbox-solicitar-sync' })` para reintentar desde el SW; SW → app `{ tipo: 'outbox-sincronizado', ids }` y `{ tipo: 'outbox-sync-error', mensaje }`. `app.js` re-renderiza desde IndexedDB; no borres nodos del DOM a ciegas.
+- `DB_NAME = "outbox-p5-db"`, `DB_VERSION = 2`. Stores: `outbox` (`keyPath: "id"`, autoIncrement) y `productos` (`keyPath: "id"`, texto).
+- Migración v1→v2: crea `productos` y limpia los registros antiguos del outbox de incidencias, incompatibles con el CRUD.
+- `productos`:
+  - `{ id, serverId, title, price, description, category, image, rating, syncState, updatedAt }`
+  - `id` local: `"fs-<serverId>"` para productos importados o `"local-<timestamp>-<random>"` para creados en la app.
+  - `syncState`: `"pendiente"` o `"sincronizado"`.
+- `outbox`:
+  - `{ id, operacion, localId, serverId, titulo, payload, estado, creadoEn, fechaSincronizacion }`
+  - `operacion`: `"crear"`, `"actualizar"` o `"eliminar"`.
+  - `estado`: `"pendiente"` o `"sincronizado"`. No borres el registro al sincronizar.
+- Coalescencia: máximo una operación pendiente por `localId`.
+  - Crear pendiente + editar → actualizar el payload del `crear`.
+  - Crear pendiente + eliminar → borrar producto y `crear`, sin llamada HTTP.
+  - Actualizar pendiente + editar → reemplazar payload.
+  - Actualizar pendiente + eliminar → eliminar `actualizar` y agregar `eliminar`.
+- `db-helper.js` mantiene `openDB`, `addRecord`, `getAllRecords`, `deleteRecord`, `clearStore` y agrega `getRecord`, `putRecord`, `actualizarEstadoRegistro`, `getAllProducts`, `getProduct`, `putProduct`, `deleteProduct`, `clearProducts`.
+- `actualizarEstadoRegistro(id, nuevoEstado)` debe usar una única transacción `readwrite` con `store.get(id)`, modificar `estado`/`fechaSincronizacion` y `store.put(registro)`, resolviendo en `tx.oncomplete`.
+- `getAllProducts()` devuelve todo el catálogo; `getAllRecords()` devuelve todo el outbox. Filtra `estado === "pendiente"` para sincronizar.
+
+## API
+
+- `GET https://fakestoreapi.com/products` → importar catálogo (`Importar catálogo`).
+- `POST https://fakestoreapi.com/products` → `crear`.
+- `PUT https://fakestoreapi.com/products/:serverId` → `actualizar`.
+- `DELETE https://fakestoreapi.com/products/:serverId` → `eliminar`.
+- Envía `Content-Type: application/json`; body `JSON.stringify(payload)` en crear/actualizar. No uses `mode: "no-cors"`; necesitas leer `ok` y el `id` del `POST`.
+- FakeStoreAPI no persiste los cambios. No reimportes el catálogo automáticamente después de un CRUD: sobrescribiría el estado local. La importación es manual y solo agrega productos cuyo `serverId` no exista.
 
 ## app.js
 
-- Estado final: registra `./sw.js`, captura POST fallidos, encola, renderiza, purga y coordina Background Sync, `postMessage` y fallback.
-- `index.html` carga `./db-helper.js` antes de `./app.js` (scripts clásicos; `defer` si van en `<head>`). `app.js` no redefine IndexedDB ni usa `localStorage` para la cola.
-- Al iniciar: registra `./sw.js`; `getAllRecords()` → renderiza pendientes (la apertura la hace `db-helper.js`). La interfaz muestra Online/Offline (`navigator.onLine` + eventos `online`/`offline`), estado de Background Sync, lista de pendientes, botón `Sincronizar ahora` y purga. Hidrata siempre desde IndexedDB, no solo desde memoria. Con SyncManager y pendientes, solicita `sync-outbox`; sin SyncManager y online, sincroniza desde la página.
-- Submit: `preventDefault`; si `navigator.onLine === false`, encola sin intentar `fetch`. Si no, intenta POST: 2xx = éxito; error de red o `!response.ok` = encola. Tras encolar, relee de IndexedDB y renderiza. Deshabilita el botón mientras hay un POST en vuelo.
-- SyncManager: detecta `'serviceWorker' in navigator && 'SyncManager' in window`; espera `navigator.serviceWorker.ready` y haz `registration.sync.register('sync-outbox')`. Si `register` falla, conserva la cola, intenta `postMessage({ tipo: 'outbox-solicitar-sync' })` al SW controlador y, si no hay controlador, usa el fallback de página.
-- Indicador: `no disponible` sin soporte, `preparando…` mientras falta el SW, `disponible` con soporte listo, `activo` solo después de un `sync.register` exitoso y `respaldo` si el registro falla. No marques activo solo por tener SW.
-- `Sincronizar ahora`: si hay SyncManager usa `sync.register` y su respaldo; si no, ejecuta `sincronizarDesdePagina()`. El botón se deshabilita con la cola vacía y durante la operación.
-- Fallback: con SyncManager, `online` solicita el sync y no hace POST desde la página. Sin SyncManager (o si el SW no está disponible), `online` y la carga inicial con pendientes ejecutan `sincronizarDesdePagina()`; no dupliques envíos.
-- Escucha `navigator.serviceWorker.addEventListener('message', ...)`: con `outbox-sincronizado` actualiza el estado y re-renderiza; con `outbox-sync-error` muestra el aviso y conserva los pendientes.
-- `guardarPendiente()` solicita `navigator.storage.persist()` tras guardar (si existe) para reducir el riesgo de desalojo. La purga usa `clearStore()`/`deleteRecord()` y solo afecta IndexedDB local. `navigator.onLine === true` no garantiza internet: intenta el POST igualmente y encola si falla.
+- Carga `./db-helper.js` antes de `./app.js` (scripts clásicos). No usa `localStorage` para la cola.
+- `cargarDatosIniciales()` hace `Promise.all([getAllProducts(), getAllRecords()])` y renderiza catálogo/outbox. Es la promesa de rescate al abrir offline.
+- Formulario: crea un producto local con `syncState: "pendiente"` y una operación `crear`; editar/eliminar aplican coalescencia antes de encolar. Muestra el reporte de inmediato.
+- `programarSincronizacion()` no intenta red si `navigator.onLine === false`. Con SyncManager registra `sync-outbox`; si el registro falla, usa el fallback de página/SW.
+- `sincronizarPendientes()`:
+  - Filtra operaciones `pendiente`.
+  - Las transforma con `.map(procesarOperacionDesdePagina)` en promesas HTTP.
+  - Las espera con `Promise.all()`.
+  - Marca cada éxito con `actualizarEstadoRegistro(id, "sincronizado")`; no borra.
+  - Se usa en el botón `Sincronizar ahora` y en el fallback (sin SyncManager o si el registro falla).
+- `Sincronizar ahora` fuerza la sincronización desde la página; sirve para la prueba oral aunque Background Sync esté deshabilitado.
+- `Purgar Enviados` elimina solo operaciones `sincronizado`; los productos del catálogo se conservan.
+- Indicadores: `no disponible`, `preparando…`, `disponible`, `activo` (solo tras `sync.register` exitoso) y `respaldo` (registro fallido).
+- SW→app: `postMessage({ tipo: "outbox-sincronizado", ids })` y `{ tipo: "outbox-sync-error", mensaje }`. app→SW: `{ tipo: "outbox-solicitar-sync" }`.
 
 ## sw.js
 
-- `importScripts('./db-helper.js')` al inicio. Si `db-helper.js` toca `window`/DOM, el SW no instala.
-- `install`: precachea el App Shell (`./index.html`, `./styles.css`, `./app.js`, `./db-helper.js`, `./manifest.json`) y los iconos (`./icons/icon-192.png`, `./icons/icon-512.png`, `./icons/icon-512-maskable.png`, `./icons/apple-touch-icon-180.png`). `cache.addAll` es atómico: un 404 aborta toda la instalación; los nombres deben coincidir con los archivos reales. `activate`: borra solo las cachés con tu prefijo (`outbox-shell-`), no todas (GitHub Pages comparte origen), y `clients.claim()`.
-- Añade un listener `fetch` aunque el enunciado no lo liste: sin él la Cache API no sirve nada y la app no abre offline. Cache-first para same-origin GET; navegación con fallback a `./index.html` (la URL del directorio puede no estar cacheada); ignora peticiones que no sean GET y la API. No cachees POST.
-- `sync` de `'sync-outbox'`: `event.waitUntil(...)`; relee pendientes de IndexedDB en cada evento (el SW puede reiniciarse), POST a la API y borra cada registro solo tras un 2xx. Usa `Promise.all()` para las tareas. Si un POST falla, deja ese registro y rechaza la promesa de `waitUntil` para que el navegador reintente; un HTTP 500 no rechaza `fetch` por sí solo.
-- Notifica con `self.clients.matchAll({ type: 'window', includeUncontrolled: true })` y `client.postMessage({ tipo: 'outbox-sincronizado', ids })`, con los ids realmente borrados. Si no hay clientes, igual purga: la UI se hidrata al abrir.
-- `message` con `tipo: 'outbox-solicitar-sync'`: ejecuta el mismo `procesarCola()` y responde `outbox-sincronizado` (aunque `ids` esté vacío) o `outbox-sync-error`. Es el respaldo cuando `sync.register` falla o el navegador deshabilita Background Sync.
-- `CACHE_NAME` versionado (`outbox-shell-v4`); súbelo al cambiar cualquier archivo precacheado o la lógica del SW. `skipWaiting()`/`clients.claim()` ayudan a probar, pero la pestaña abierta puede seguir con JS viejo hasta recargar.
-
-## Manifest y despliegue
-
-- `manifest.json` (no `.webmanifest`): `start_url`, `scope` e `id` en `"./"`, `display: "standalone"`, `lang: "es"`. Iconos en `./icons/`: 192 y 512 `any`, 512 `maskable` y `apple-touch-icon-180.png`; no referencies archivos inexistentes.
-- `sw.js` en la misma carpeta que `index.html`; GitHub Pages no permite `Service-Worker-Allowed`. `./sw.js` da scope a esa carpeta; no lo muevas a un subdirectorio.
-- Pages activo en `https://leonardo-20233tn223.github.io/OutboxPWA/`; todo `./` funciona en ese subdirectorio. `.nojekyll` ya está en la raíz. `README.md` documenta demo, estructura y verificación.
-- SW y Background Sync requieren HTTPS o `localhost`; `file://` y `http://<IP-LAN>` no sirven. Background Sync es Chromium; Safari/iOS no lo tiene: el fallback `online` solo corre con la pestaña abierta. No prometas sync en segundo plano en iOS.
+- `importScripts("./db-helper.js")` al inicio.
+- `install`: precachea `./index.html`, `./styles.css`, `./app.js`, `./db-helper.js`, `./manifest.json` y los cuatro iconos. `cache.addAll` es atómico; un 404 aborta la instalación.
+- `activate`: borra solo cachés con prefijo `outbox-shell-`; no borres cachés de otros proyectos de Pages.
+- `fetch`: cache-first para same-origin GET; navegación con fallback a `./index.html`; ignora non-GET y la API externa. No cachees POST.
+- `sync` de `sync-outbox` y `message` de `outbox-solicitar-sync`: procesan el outbox con `Promise.all`, hacen POST/PUT/DELETE, actualizan producto y `actualizarEstadoRegistro`, notifican a clientes con `includeUncontrolled: true`.
+- Si una operación falla, queda `pendiente`; notifica éxitos y rechaza el lote para que Background Sync reintente.
+- `CACHE_NAME` actual: `outbox-shell-v6`. Súbelo al cambiar assets o lógica del SW; `skipWaiting()`/`clients.claim()` ayudan pero la pestaña abierta puede seguir con JS viejo hasta recargar.
 
 ## Verificación
 
@@ -62,21 +78,23 @@
 - Sintaxis: `node --check db-helper.js && node --check app.js && node --check sw.js`.
 - Manifest: `node -e "JSON.parse(require('fs').readFileSync('manifest.json','utf8'))"`.
 - Palabras clave prohibidas (debe salir vacío, incluido este archivo): `grep -RInE '\b(a[s]ync|a[w]ait)\b' . --exclude-dir=.git`. El patrón con corchetes evita escribirlas literalmente; no lo simplifiques.
-- Rutas: `grep -RInE '(src|href)="/' --include='*.html' .` debe salir vacío. Revisa a mano strings de JS y manifest: ninguna ruta local empieza por `/`.
-- DevTools > Application: Manifest sin errores; IndexedDB (`outbox-p5-db` y store `outbox`; `keyPath: id`, autoIncrement, registros `'pendiente'`); Cache Storage (`outbox-shell-v4` con los cinco archivos y los cuatro iconos); Service Workers (activo y controlando; etiqueta `sync-outbox`; botón Sync si no se dispara solo).
-- Iconos: comprueba dimensiones reales `192x192`, `512x512`, `512x512` maskable y `180x180`; deben cargar con 200 y coincidir con el manifest.
-- IndexedDB: el formulario debe crear la BD y dejar el registro visible; `getAllRecords().then(console.log)` en consola lo confirma.
-- Flujo base: prueba 2xx (no encola), 500/red caída (encola), `navigator.onLine = false` (encola sin `fetch`), recarga (persiste), borra uno y purga todo. Con pendientes, `Sincronizar ahora` debe habilitarse; sin pendientes, quedar deshabilitado.
-- Background Sync: con soporte, encola y espera `outbox-sincronizado` / cola 0. Si el navegador deshabilita Background Sync, pulsa `Sincronizar ahora` o prueba `postMessage({ tipo: 'outbox-solicitar-sync' })` desde la consola; el SW debe ejecutar el mismo `procesarCola` y limpiar la cola. El indicador debe pasar a `respaldo`, no a `activo`.
-- Fallback sin SyncManager: fuerza `soportaSync = false` (o usa Safari), encola offline, vuelve online; `app.js` debe enviar y borrar desde la página.
-- Offline shell: con SW activo, detén el servidor o usa Network Offline y recarga normal (no hard reload); el App Shell debe abrir desde `outbox-shell-v3` sin errores. `navigator.onLine` puede seguir en true si solo cae el servidor.
-- Pestaña cerrada/versiones: con SyncManager, cierra la pestaña tras encolar y vuelve a conectar; en Safari/iOS no hay sync en segundo plano. Al cambiar assets, sube `CACHE_NAME`; al cambiar esquema, `DB_VERSION`; recarga si el SW viejo sigue activo.
+- Rutas: `grep -RInE '(src|href)="/' --include='*.html' .` debe salir vacío. Revisa strings de JS y manifest: ninguna ruta local empieza por `/`.
+- DevTools > Application: Manifest sin errores; IndexedDB `outbox-p5-db` v2 (`productos` y `outbox`); Cache Storage `outbox-shell-v6` con App Shell e iconos; Service Workers activo y controlando; scope de Pages `/OutboxPWA/`.
+- Íconos: 192×192, 512×512, 512×512 maskable y 180×180; deben cargar 200 y coincidir con el manifest.
+
+### Pruebas de defensa
+
+1. **Offline total**: activa Network Offline; crea dos reportes; verifica dos operaciones `pendiente` en `outbox` y dos productos `pendiente`; cierre/recarga sin red. El SW sirve el shell y `cargarDatosIniciales()` rescata ambos stores con `Promise.all`.
+2. **Lote**: con dos pendientes, vuelve a Online y usa `Sincronizar ahora` o el evento online. `sincronizarPendientes()` mapea el arreglo a promesas HTTP y usa `Promise.all`; los dos registros pasan a `sincronizado` y `Purgar Enviados` los limpia después.
+3. **Transacción doble**: abre `db-helper.js` → `actualizarEstadoRegistro`; explica `get` + `put` dentro de `readwrite` y que `readonly` prohibiría el `put`.
+4. **Subdirectorio**: `register("./sw.js")` da scope a `https://leonardo-20233tn223.github.io/OutboxPWA/`. `register("/sw.js")` descargaría `https://leonardo-20233tn223.github.io/sw.js`, que no existe, y rompería el offline.
 
 ## Trampas del entorno
 
-- No copies `../pwa-practica-5.1/app.js` ni `../pwa-practica-5.1/sw.js`: usan las palabras clave prohibidas. Tampoco copies su `style.css`; aquí el archivo es `styles.css` y debe coincidir con el precache.
+- No copies `../pwa-practica-5.1/app.js` ni `../pwa-practica-5.1/sw.js`: usan las palabras clave prohibidas. Tampoco copies su `style.css`; aquí el archivo es `styles.css`.
 - Los hermanos `../pwa-practica-5.1`, `../GeolocalizaciónPWA` y `../app` son referencia de estilo/estructura, no fuente de código. No los modifiques.
-- `cache.addAll` y el manifest deben usar nombres reales; un solo 404 rompe la instalación. Los iconos ya están en `icons/`: si los cambias, actualiza manifest y precache.
-- `navigator.onLine` solo descarta conectividad; `true` no garantiza que la API responda. Intenta y encola ante error/`!ok`.
-- En Chrome automatizado/headless, `sync.register` puede rechazar con «Background Sync is disabled». No es un bug de la app: debe caer al canal `outbox-solicitar-sync` o al fallback de página; no borres la cola.
+- `cache.addAll` y el manifest deben usar nombres reales; un 404 rompe la instalación. Los iconos existen en `icons/`; si los cambias, actualiza manifest y precache.
+- `navigator.onLine` solo descarta conectividad; `true` no garantiza que FakeStoreAPI responda. Intenta y encola ante error/`!ok`.
+- En Chrome automatizado/headless, `sync.register` puede rechazar con «Background Sync is disabled». No es un bug: la app debe usar el fallback de página/SW. El botón `Sincronizar ahora` ejecuta `sincronizarPendientes()` directamente.
 - `ignoreCache`/hard reload evita el Service Worker; para probar el shell offline usa recarga normal. Detener el servidor prueba la caché, pero `navigator.onLine` puede seguir en true.
+- FakeStoreAPI no persiste; limpiar el sitio restaura el catálogo original. No presentes el borrado remoto como persistente.
