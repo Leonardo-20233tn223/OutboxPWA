@@ -1,5 +1,5 @@
 /*
- * Capa de acceso a IndexedDB para Outbox Store.
+ * Capa de acceso a IndexedDB para la PWA de incidencias.
  * Se carga como script clásico en la ventana y con importScripts en el SW.
  * No usa el DOM ni APIs exclusivas de la ventana.
  */
@@ -7,9 +7,8 @@
   "use strict";
 
   const DB_NAME = "outbox-p5-db";
-  const DB_VERSION = 2;
+  const DB_VERSION = 3;
   const STORE_OUTBOX = "outbox";
-  const STORE_PRODUCTS = "productos";
 
   function openDB() {
     return new Promise(function (resolve, reject) {
@@ -42,13 +41,11 @@
           });
         }
 
-        if (!db.objectStoreNames.contains(STORE_PRODUCTS)) {
-          db.createObjectStore(STORE_PRODUCTS, {
-            keyPath: "id"
-          });
+        if (db.objectStoreNames.contains("productos")) {
+          db.deleteObjectStore("productos");
         }
 
-        if (event.oldVersion > 0 && event.oldVersion < 2) {
+        if (event.oldVersion > 0 && event.oldVersion < 3) {
           event.target.transaction.objectStore(STORE_OUTBOX).clear();
         }
       };
@@ -84,20 +81,20 @@
     });
   }
 
-  function ejecutarEn(storeName, mode, crearPeticion) {
+  function ejecutar(mode, crearPeticion) {
     return openDB().then(function (db) {
       return new Promise(function (resolve, reject) {
         let transaccion;
 
         try {
-          transaccion = db.transaction(storeName, mode);
+          transaccion = db.transaction(STORE_OUTBOX, mode);
         } catch (error) {
           db.close();
           reject(error);
           return;
         }
 
-        const almacen = transaccion.objectStore(storeName);
+        const almacen = transaccion.objectStore(STORE_OUTBOX);
         let peticion;
         let resultado;
         let finalizada = false;
@@ -161,45 +158,27 @@
       );
     }
 
-    return ejecutarEn(STORE_OUTBOX, "readwrite", function (almacen) {
+    return ejecutar("readwrite", function (almacen) {
       return almacen.add(data);
     });
   }
 
   function getAllRecords() {
-    return ejecutarEn(STORE_OUTBOX, "readonly", function (almacen) {
+    return ejecutar("readonly", function (almacen) {
       return almacen.getAll();
     }).then(function (registros) {
       return registros || [];
     });
   }
 
-  function getRecord(id) {
-    return ejecutarEn(STORE_OUTBOX, "readonly", function (almacen) {
-      return almacen.get(id);
-    });
-  }
-
-  function putRecord(registro) {
-    if (!registro || typeof registro !== "object") {
-      return Promise.reject(
-        new Error("El registro debe ser un objeto serializable.")
-      );
-    }
-
-    return ejecutarEn(STORE_OUTBOX, "readwrite", function (almacen) {
-      return almacen.put(registro);
-    });
-  }
-
   function deleteRecord(id) {
-    return ejecutarEn(STORE_OUTBOX, "readwrite", function (almacen) {
+    return ejecutar("readwrite", function (almacen) {
       return almacen.delete(id);
     });
   }
 
   function clearStore() {
-    return ejecutarEn(STORE_OUTBOX, "readwrite", function (almacen) {
+    return ejecutar("readwrite", function (almacen) {
       return almacen.clear();
     });
   }
@@ -288,55 +267,10 @@
     });
   }
 
-  function getAllProducts() {
-    return ejecutarEn(STORE_PRODUCTS, "readonly", function (almacen) {
-      return almacen.getAll();
-    }).then(function (productos) {
-      return productos || [];
-    });
-  }
-
-  function getProduct(id) {
-    return ejecutarEn(STORE_PRODUCTS, "readonly", function (almacen) {
-      return almacen.get(id);
-    });
-  }
-
-  function putProduct(producto) {
-    if (!producto || typeof producto !== "object") {
-      return Promise.reject(
-        new Error("El producto debe ser un objeto serializable.")
-      );
-    }
-
-    return ejecutarEn(STORE_PRODUCTS, "readwrite", function (almacen) {
-      return almacen.put(producto);
-    });
-  }
-
-  function deleteProduct(id) {
-    return ejecutarEn(STORE_PRODUCTS, "readwrite", function (almacen) {
-      return almacen.delete(id);
-    });
-  }
-
-  function clearProducts() {
-    return ejecutarEn(STORE_PRODUCTS, "readwrite", function (almacen) {
-      return almacen.clear();
-    });
-  }
-
   global.openDB = openDB;
   global.addRecord = addRecord;
   global.getAllRecords = getAllRecords;
-  global.getRecord = getRecord;
-  global.putRecord = putRecord;
   global.deleteRecord = deleteRecord;
   global.clearStore = clearStore;
   global.actualizarEstadoRegistro = actualizarEstadoRegistro;
-  global.getAllProducts = getAllProducts;
-  global.getProduct = getProduct;
-  global.putProduct = putProduct;
-  global.deleteProduct = deleteProduct;
-  global.clearProducts = clearProducts;
 })(self);

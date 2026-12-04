@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Outbox Store · Reportes de productos</title>
-  <meta name="description" content="CRUD offline-first de productos con IndexedDB, patrón Outbox y FakeStoreAPI.">
+  <title>Incidencias PWA · Outbox</title>
+  <meta name="description" content="Registro de incidencias offline-first con IndexedDB, JSONPlaceholder y patrón Outbox.">
   <meta name="theme-color" content="#c2410c">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Outbox Store">
+  <meta name="apple-mobile-web-app-title" content="Incidencias PWA">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon-180.png">
   <link rel="manifest" href="./manifest.json">
@@ -21,37 +21,36 @@
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">O</span>
         <div>
-          <h1 class="app-title">Outbox Store</h1>
-          <p class="app-subtitle">Reportes de productos offline-first</p>
+          <h1 class="app-title">Incidencias PWA</h1>
+          <p class="app-subtitle">Registro offline-first con patrón Outbox</p>
         </div>
       </div>
 
       <div class="status-bar" aria-label="Estado de la aplicación">
         <span id="estado-red" class="pill pill-online" role="status" aria-live="polite">Online</span>
-        <span id="estado-sync" class="pill pill-sync" role="status" aria-live="polite">SyncManager: comprobando…</span>
+        <span id="estado-sync" class="pill" role="status" aria-live="polite">SyncManager: comprobando…</span>
       </div>
     </div>
   </header>
 
   <main class="app-main">
     <p id="estado-app" class="mensaje mensaje-info" role="status" aria-live="polite">
-      Preparando el catálogo local…
+      Preparando la cola local…
     </p>
 
     <div class="layout">
       <section class="card" aria-labelledby="titulo-formulario">
         <div class="card-header">
-          <p class="eyebrow">Paso 1</p>
-          <h2 id="titulo-formulario" class="card-title">Nuevo reporte de producto</h2>
+          <h2 id="titulo-formulario" class="card-title">Nueva incidencia</h2>
           <p class="card-copy">
-            Se guarda primero en IndexedDB. Si hay red, se envía a FakeStoreAPI;
-            si no, queda en la cola como <strong>pendiente</strong>.
+            La incidencia se guarda en IndexedDB. Si no hay red, queda pendiente
+            hasta que recuperes la conexión.
           </p>
         </div>
 
-        <form id="formulario-producto" class="form">
+        <form id="formulario-incidencia" class="form">
           <div class="field">
-            <label for="titulo">Producto / título</label>
+            <label for="titulo">Título</label>
             <input
               id="titulo"
               name="titulo"
@@ -59,42 +58,8 @@
               required
               maxlength="100"
               autocomplete="off"
-              placeholder="Ej. Mochila de campo"
+              placeholder="Ej. Luz fundida en el pasillo"
             >
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label for="precio">Precio (USD)</label>
-              <input
-                id="precio"
-                name="precio"
-                type="number"
-                min="0"
-                step="0.01"
-                inputmode="decimal"
-                placeholder="29.99"
-              >
-            </div>
-
-            <div class="field">
-              <label for="categoria">Categoría</label>
-              <input
-                id="categoria"
-                name="categoria"
-                type="text"
-                maxlength="60"
-                list="categorias-producto"
-                autocomplete="off"
-                placeholder="electronics"
-              >
-              <datalist id="categorias-producto">
-                <option value="electronics"></option>
-                <option value="jewelery"></option>
-                <option value="men's clothing"></option>
-                <option value="women's clothing"></option>
-              </datalist>
-            </div>
           </div>
 
           <div class="field">
@@ -102,81 +67,46 @@
             <textarea
               id="descripcion"
               name="descripcion"
-              rows="4"
+              rows="5"
               required
               maxlength="500"
-              placeholder="Describe el producto o la incidencia reportada."
+              placeholder="Describe la incidencia con el mayor detalle posible."
             ></textarea>
           </div>
 
-          <div class="field">
-            <label for="imagen">URL de imagen <span class="opcional">(opcional)</span></label>
-            <input
-              id="imagen"
-              name="imagen"
-              type="url"
-              maxlength="500"
-              autocomplete="off"
-              placeholder="https://fakestoreapi.com/img/..."
-            >
-            <p class="field-help">Si se deja vacía se usa el icono local como respaldo.</p>
-          </div>
-
           <div class="form-actions">
-            <button id="btn-guardar" class="btn btn-primario" type="submit">Guardar reporte</button>
-            <button id="btn-cancelar" class="btn btn-secundario" type="button" hidden>Cancelar edición</button>
+            <button id="btn-guardar" class="btn btn-primario" type="submit">Guardar incidencia</button>
           </div>
         </form>
       </section>
 
-      <section class="card" aria-labelledby="titulo-outbox">
+      <section class="card" aria-labelledby="titulo-incidencias">
         <div class="queue-header">
           <div>
-            <p class="eyebrow">Paso 2</p>
-            <h2 id="titulo-outbox" class="card-title">Cola de reportes</h2>
-            <p class="card-copy">Operaciones pendientes y sincronizadas.</p>
+            <h2 id="titulo-incidencias" class="card-title">Incidencias locales</h2>
+            <p class="card-copy">Pendientes y sincronizadas en este navegador.</p>
           </div>
-          <span id="contador-outbox" class="contador" aria-live="polite">0 operaciones</span>
+          <span id="contador-incidencias" class="contador" aria-live="polite">0 incidencias</span>
         </div>
 
         <div class="queue-actions">
           <button id="btn-sincronizar" class="btn btn-primario btn-pequeno" type="button" disabled>Sincronizar ahora</button>
-          <button id="btn-purgar" class="btn btn-peligro btn-pequeno" type="button" disabled>Purgar Enviados</button>
+          <button id="btn-purgar" class="btn btn-peligro btn-pequeno" type="button" disabled>Purgar Enviadas</button>
         </div>
 
-        <p id="outbox-vacio" class="estado-vacio">No hay operaciones en la cola.</p>
-        <ul id="lista-outbox" class="lista-outbox" aria-labelledby="titulo-outbox"></ul>
+        <p id="incidencias-vacio" class="estado-vacio">No hay incidencias guardadas.</p>
+        <ul id="lista-incidencias" class="lista-incidencias" aria-labelledby="titulo-incidencias"></ul>
       </section>
     </div>
 
-    <section class="card card-productos" aria-labelledby="titulo-productos">
-      <div class="section-header">
-        <div>
-          <p class="eyebrow">Catálogo</p>
-          <h2 id="titulo-productos" class="card-title">Reportes de productos</h2>
-          <p class="card-copy">Datos guardados en este navegador; disponibles sin conexión.</p>
-        </div>
-        <div class="section-actions">
-          <span id="contador-productos" class="contador" aria-live="polite">0 reportes</span>
-          <button id="btn-importar" class="btn btn-secundario btn-pequeno" type="button">Importar catálogo</button>
-        </div>
-      </div>
-
-      <p id="productos-vacio" class="estado-vacio">
-        No hay reportes locales. Crea uno o importa el catálogo de FakeStoreAPI.
-      </p>
-      <div id="lista-productos" class="productos-grid"></div>
-    </section>
-
-    <p class="phase-note">
-      FakeStoreAPI es una API de demostración: las llamadas son reales, pero el
-      servidor no conserva las mutaciones. El CRUD visible vive en IndexedDB.
+    <p class="nota">
+      API de ejemplo: JSONPlaceholder. Las incidencias se guardan en IndexedDB;
+      la API no conserva los cambios del servidor.
     </p>
   </main>
 
   <footer class="app-footer">
-    <p>API: FakeStoreAPI · Productos y reportes guardados en el navegador.</p>
-    <p>Outbox PWA · IndexedDB + patrón Outbox + Background Sync</p>
+    <p>Incidencias PWA · IndexedDB + patrón Outbox + Background Sync</p>
   </footer>
 
   <noscript>

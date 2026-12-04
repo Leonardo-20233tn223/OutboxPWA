@@ -1,13 +1,13 @@
 /*
- * Service Worker de Outbox Store.
- * Precarga el App Shell, sirve la app offline y sincroniza la cola CRUD.
+ * Service Worker de Incidencias PWA.
+ * Sirve el App Shell offline y sincroniza la cola con JSONPlaceholder.
  */
 
 importScripts("./db-helper.js");
 
-const API_URL = "https://fakestoreapi.com/products";
+const API_URL = "https://jsonplaceholder.typicode.com/posts";
 const SYNC_TAG = "sync-outbox";
-const CACHE_NAME = "outbox-shell-v6";
+const CACHE_NAME = "outbox-shell-v8";
 const CACHE_PREFIX = "outbox-shell-";
 const APP_SHELL = [
   "./index.html",
@@ -31,108 +31,33 @@ function respuestaSinConexion(mensaje) {
   });
 }
 
-function enviarOperacionApi(operacion) {
-  const opciones = {
-    method: "",
+function enviarIncidencia(registro) {
+  return fetch(API_URL, {
+    method: "POST",
     headers: {
       "Content-Type": "application/json"
-    }
-  };
-  let url = API_URL;
-
-  if (operacion.operacion === "crear") {
-    opciones.method = "POST";
-    opciones.body = JSON.stringify(operacion.payload || {});
-  } else if (operacion.operacion === "actualizar") {
-    if (!operacion.serverId) {
-      return Promise.reject(
-        new Error("La operación de actualizar no tiene serverId.")
-      );
-    }
-
-    opciones.method = "PUT";
-    url = API_URL + "/" + operacion.serverId;
-    opciones.body = JSON.stringify(operacion.payload || {});
-  } else if (operacion.operacion === "eliminar") {
-    if (!operacion.serverId) {
-      return Promise.reject(
-        new Error("La operación de eliminar no tiene serverId.")
-      );
-    }
-
-    opciones.method = "DELETE";
-    url = API_URL + "/" + operacion.serverId;
-  } else {
-    return Promise.reject(new Error("Operación desconocida."));
-  }
-
-  return fetch(url, opciones).then(function (respuesta) {
-    if (!respuesta.ok) {
-      throw new Error(
-        "La API respondió con estado " + respuesta.status + "."
-      );
-    }
-
-    if (operacion.operacion === "eliminar") {
-      return null;
-    }
-
-    return respuesta.json().catch(function () {
-      return null;
-    });
-  });
-}
-
-function aplicarResultadoOperacion(operacion, respuesta) {
-  const tareas = [];
-
-  if (operacion.operacion === "crear") {
-    const serverId = respuesta && respuesta.id;
-
-    if (!serverId) {
-      return Promise.reject(
-        new Error("La API no devolvió el ID del producto creado.")
-      );
-    }
-
-    tareas.push(
-      getProduct(operacion.localId).then(function (producto) {
-        if (producto) {
-          producto.serverId = Number(serverId);
-          producto.syncState = "sincronizado";
-          producto.updatedAt = new Date().toISOString();
-          return putProduct(producto);
-        }
-      })
-    );
-  } else if (operacion.operacion === "actualizar") {
-    tareas.push(
-      getProduct(operacion.localId).then(function (producto) {
-        if (producto) {
-          producto.syncState = "sincronizado";
-          producto.updatedAt = new Date().toISOString();
-          return putProduct(producto);
-        }
-      })
-    );
-  } else if (operacion.operacion === "eliminar") {
-    tareas.push(deleteProduct(operacion.localId));
-  }
-
-  tareas.push(actualizarEstadoRegistro(operacion.id, "sincronizado"));
-  return Promise.all(tareas);
-}
-
-function procesarOperacion(operacion) {
-  return enviarOperacionApi(operacion)
+    },
+    body: JSON.stringify(registro.payload || {})
+  })
     .then(function (respuesta) {
-      return aplicarResultadoOperacion(operacion, respuesta);
+      if (!respuesta.ok) {
+        throw new Error(
+          "La API respondió con estado " + respuesta.status + "."
+        );
+      }
+
+      return respuesta.json().catch(function () {
+        return null;
+      });
     })
     .then(function () {
-      return { id: operacion.id, ok: true };
+      return actualizarEstadoRegistro(registro.id, "sincronizado");
+    })
+    .then(function () {
+      return { id: registro.id, ok: true };
     })
     .catch(function (error) {
-      return { id: operacion.id, ok: false, error: error.message };
+      return { id: registro.id, ok: false, error: error.message };
     });
 }
 
@@ -163,7 +88,7 @@ function procesarCola() {
       return { ids: [], fallos: 0 };
     }
 
-    return Promise.all(pendientes.map(procesarOperacion)).then(function (resultados) {
+    return Promise.all(pendientes.map(enviarIncidencia)).then(function (resultados) {
       const ids = resultados
         .filter(function (resultado) {
           return resultado.ok;
@@ -176,7 +101,7 @@ function procesarCola() {
       return notificarClientes(ids).then(function () {
         if (fallos > 0) {
           throw new Error(
-            "Quedaron " + fallos + " operación(es) pendiente(s) de sincronizar."
+            "Quedaron " + fallos + " incidencia(s) pendiente(s)."
           );
         }
 
@@ -292,37 +217,4 @@ self.addEventListener("sync", function (event) {
   }
 
   event.waitUntil(procesarCola());
-});
-
-self.addEventListener("message", function (event) {
-  const datos = event.data || {};
-
-  if (datos.tipo !== "outbox-solicitar-sync") {
-    return;
-  }
-
-  event.waitUntil(
-    procesarCola()
-      .then(function (resultado) {
-        if (
-          resultado.ids.length === 0 &&
-          event.source &&
-          event.source.postMessage
-        ) {
-          event.source.postMessage({
-            tipo: "outbox-sincronizado",
-            ids: []
-          });
-        }
-      })
-      .catch(function () {
-        if (event.source && event.source.postMessage) {
-          event.source.postMessage({
-            tipo: "outbox-sync-error",
-            mensaje:
-              "No se pudo sincronizar la cola desde el Service Worker."
-          });
-        }
-      })
-  );
 });

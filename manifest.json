@@ -1,14 +1,14 @@
 {
   "id": "./",
-  "name": "Outbox Store · Reportes de productos",
-  "short_name": "Outbox Store",
-  "description": "CRUD offline-first de productos con IndexedDB, patrón Outbox y FakeStoreAPI.",
+  "name": "Incidencias PWA · Outbox",
+  "short_name": "Incidencias",
+  "description": "Registro de incidencias offline-first con IndexedDB, JSONPlaceholder y patrón Outbox.",
   "lang": "es",
   "dir": "ltr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#fff7ed",
+  "background_color": "#f4f4f4",
   "theme_color": "#c2410c",
   "icons": [
     {
